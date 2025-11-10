@@ -5,67 +5,123 @@ import 'package:cloud_firestore/cloud_firestore.dart';
 void main() async {
   WidgetsFlutterBinding.ensureInitialized();
   await Firebase.initializeApp();
-  runApp(const LibraryApp());
+  runApp(const UpdateBookApp());
 }
 
-class LibraryApp extends StatelessWidget {
-  const LibraryApp({super.key});
+class UpdateBookApp extends StatelessWidget {
+  const UpdateBookApp({super.key});
 
   @override
   Widget build(BuildContext context) {
     return MaterialApp(
-      title: 'Library Book Management System',
+      title: 'Update Book Copies',
       debugShowCheckedModeBanner: false,
       theme: ThemeData(primarySwatch: Colors.indigo),
-      home: const LibraryHomePage(),
+      home: const UpdateBookHomePage(),
     );
   }
 }
 
-class LibraryHomePage extends StatefulWidget {
-  const LibraryHomePage({super.key});
+class UpdateBookHomePage extends StatefulWidget {
+  const UpdateBookHomePage({super.key});
 
   @override
-  State<LibraryHomePage> createState() => _LibraryHomePageState();
+  State<UpdateBookHomePage> createState() => _UpdateBookHomePageState();
 }
 
-class _LibraryHomePageState extends State<LibraryHomePage> {
+class _UpdateBookHomePageState extends State<UpdateBookHomePage> {
   final TextEditingController _titleController = TextEditingController();
-  final TextEditingController _authorController = TextEditingController();
   final TextEditingController _copiesController = TextEditingController();
 
   final CollectionReference _books =
       FirebaseFirestore.instance.collection('books');
 
-  Future<void> _addBook() async {
-    final title = _titleController.text.trim();
-    final author = _authorController.text.trim();
-    final copiesText = _copiesController.text.trim();
+  Map<String, dynamic>? _bookData;
+  String _docId = '';
+  String _statusMessage = '';
 
-    if (title.isEmpty || author.isEmpty || copiesText.isEmpty) {
-      ScaffoldMessenger.of(context)
-          .showSnackBar(const SnackBar(content: Text('Please fill all fields')));
+  /// Search for book by title
+  Future<void> _searchBook() async {
+    final title = _titleController.text.trim();
+
+    if (title.isEmpty) {
+      setState(() {
+        _statusMessage = 'Please enter a book title';
+        _bookData = null;
+      });
       return;
     }
 
-    final copies = int.tryParse(copiesText) ?? 0;
+    try {
+      final querySnapshot =
+          await _books.where('title', isEqualTo: title).get();
 
-    await _books.add({
-      'title': title,
-      'author': author,
-      'copies': copies,
-    });
+      if (querySnapshot.docs.isEmpty) {
+        setState(() {
+          _statusMessage = 'Book not found';
+          _bookData = null;
+          _docId = '';
+        });
+      } else {
+        final doc = querySnapshot.docs.first;
+        setState(() {
+          _bookData = doc.data() as Map<String, dynamic>;
+          _docId = doc.id;
+          _copiesController.text = _bookData!['copies'].toString();
+          _statusMessage = '';
+        });
+      }
+    } catch (e) {
+      setState(() {
+        _statusMessage = 'Error fetching book details';
+        _bookData = null;
+        _docId = '';
+      });
+    }
+  }
 
-    _titleController.clear();
-    _authorController.clear();
-    _copiesController.clear();
+  /// Update the copies count in Firestore
+  Future<void> _updateCopies() async {
+    if (_docId.isEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Please search for a book first')),
+      );
+      return;
+    }
+
+    final copiesText = _copiesController.text.trim();
+    final copies = int.tryParse(copiesText);
+
+    if (copies == null) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Enter a valid number of copies')),
+      );
+      return;
+    }
+
+    try {
+      await _books.doc(_docId).update({'copies': copies});
+      final updatedDoc = await _books.doc(_docId).get();
+
+      setState(() {
+        _bookData = updatedDoc.data() as Map<String, dynamic>;
+      });
+
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Book copies updated successfully')),
+      );
+    } catch (e) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Failed to update book copies')),
+      );
+    }
   }
 
   @override
   Widget build(BuildContext context) {
     return Scaffold(
       appBar: AppBar(
-        title: const Text('Library Book Management System'),
+        title: const Text('Update Book Copies'),
         centerTitle: true,
       ),
       body: Padding(
@@ -75,30 +131,13 @@ class _LibraryHomePageState extends State<LibraryHomePage> {
             TextField(
               controller: _titleController,
               decoration: const InputDecoration(
-                labelText: 'Book Title',
+                labelText: 'Enter Book Title',
                 border: OutlineInputBorder(),
               ),
             ),
             const SizedBox(height: 10),
-            TextField(
-              controller: _authorController,
-              decoration: const InputDecoration(
-                labelText: 'Author',
-                border: OutlineInputBorder(),
-              ),
-            ),
-            const SizedBox(height: 10),
-            TextField(
-              controller: _copiesController,
-              keyboardType: TextInputType.number,
-              decoration: const InputDecoration(
-                labelText: 'Number of Copies',
-                border: OutlineInputBorder(),
-              ),
-            ),
-            const SizedBox(height: 15),
             ElevatedButton(
-              onPressed: _addBook,
+              onPressed: _searchBook,
               style: ElevatedButton.styleFrom(
                 backgroundColor: Colors.indigo,
                 foregroundColor: Colors.white,
@@ -106,80 +145,67 @@ class _LibraryHomePageState extends State<LibraryHomePage> {
                     const EdgeInsets.symmetric(horizontal: 40, vertical: 12),
               ),
               child: const Text(
-                'Add Book',
+                'Search',
                 style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
               ),
             ),
-            const SizedBox(height: 15),
-            Expanded(
-              child: StreamBuilder<QuerySnapshot>(
-                stream: _books.snapshots(),
-                builder: (context, snapshot) {
-                  if (snapshot.hasError) {
-                    return const Center(child: Text('Error loading data'));
-                  }
-                  if (!snapshot.hasData) {
-                    return const Center(child: CircularProgressIndicator());
-                  }
+            const SizedBox(height: 20),
 
-                  final docs = snapshot.data!.docs;
-                  final totalBooks = docs.length;
+            // Display book details if found
+            if (_statusMessage.isNotEmpty)
+              Text(
+                _statusMessage,
+                style: const TextStyle(
+                  color: Colors.red,
+                  fontWeight: FontWeight.bold,
+                  fontSize: 16,
+                ),
+              ),
 
-                  return Column(
+            if (_bookData != null) ...[
+              Card(
+                elevation: 4,
+                margin: const EdgeInsets.symmetric(vertical: 10),
+                child: Padding(
+                  padding: const EdgeInsets.all(16.0),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      Expanded(
-                        child: ListView.builder(
-                          itemCount: docs.length,
-                          itemBuilder: (context, index) {
-                            final doc = docs[index];
-                            final title = doc['title'];
-                            final author = doc['author'];
-                            final copies = doc['copies'];
-
-                            return Card(
-                              margin: const EdgeInsets.symmetric(vertical: 6),
-                              elevation: 3,
-                              child: ListTile(
-                                title: Text(
-                                  '$title - $author',
-                                  style: const TextStyle(
-                                    fontWeight: FontWeight.bold,
-                                  ),
-                                ),
-                                subtitle: Text(
-                                  'Copies Available: $copies',
-                                  style: TextStyle(
-                                    color: copies == 0
-                                        ? Colors.red
-                                        : Colors.black,
-                                  ),
-                                ),
-                                trailing: copies == 0
-                                    ? const Text(
-                                        'Not Available – All Copies Issued',
-                                        style: TextStyle(
-                                          color: Colors.red,
-                                          fontWeight: FontWeight.bold,
-                                        ),
-                                      )
-                                    : null,
-                              ),
-                            );
-                          },
+                      Text(
+                        'Title: ${_bookData!['title']}',
+                        style: const TextStyle(
+                            fontSize: 18, fontWeight: FontWeight.bold),
+                      ),
+                      Text('Author: ${_bookData!['author']}'),
+                      const SizedBox(height: 8),
+                      TextField(
+                        controller: _copiesController,
+                        keyboardType: TextInputType.number,
+                        decoration: const InputDecoration(
+                          labelText: 'Update Number of Copies',
+                          border: OutlineInputBorder(),
                         ),
                       ),
-                      Text(
-                        'Total Books in Library: $totalBooks',
-                        style: const TextStyle(
-                            fontSize: 18,
-                            fontWeight: FontWeight.bold,
-                            color: Colors.indigo),
+                      const SizedBox(height: 10),
+                      ElevatedButton(
+                        onPressed: _updateCopies,
+                        style: ElevatedButton.styleFrom(
+                          backgroundColor: Colors.green,
+                          foregroundColor: Colors.white,
+                          padding: const EdgeInsets.symmetric(
+                              horizontal: 40, vertical: 12),
+                        ),
+                        child: const Text(
+                          'Update',
+                          style: TextStyle(
+                              fontSize: 16, fontWeight: FontWeight.bold),
+                        ),
                       ),
                     ],
-                  );
-                },
+                  ),
+                ),
               ),
-            ),
+            ],
           ],
         ),
       ),
